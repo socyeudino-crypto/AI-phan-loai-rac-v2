@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Phân Loại Rác Thông Minh (v2)</title>
+    <!-- Tải Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Font: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <!-- Thư viện TensorFlow.js và Teachable Machine -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        /* Hiệu ứng chuyển động mượt cho thanh tiến trình */
+        .progress-bar {
+            transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        /* Giữ tỷ lệ khung hình vuông cho video và canvas */
+        .media-frame {
+            aspect-ratio: 1 / 1;
+            object-fit: cover;
+        }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-emerald-50 via-green-50 to-teal-50 min-h-screen text-slate-800">
+
+    <!-- Container chính -->
+    <div class="max-w-2xl mx-auto px-4 py-6 sm:py-10">
+        
+        <!-- Header -->
+        <header class="text-center mb-6 sm:mb-8">
+            <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-emerald-600 text-white shadow-lg shadow-emerald-200 mb-3">
+                <!-- Icon tái chế SVG -->
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                </svg>
+            </div>
+            <h1 class="text-2xl sm:text-3xl font-extrabold text-emerald-900 tracking-tight">
+                AI Phân Loại Rác Thông Minh (v2)
+            </h1>
+            <p class="text-sm sm:text-base text-emerald-700/80 mt-1">
+                Chụp ảnh trực tiếp hoặc tải ảnh lên để nhận diện & hướng dẫn xử lý rác
+            </p>
+        </header>
+
+        <!-- Thẻ chính của ứng dụng -->
+        <main class="bg-white rounded-3xl shadow-xl shadow-emerald-100/80 border border-emerald-100 overflow-hidden">
+            
+            <!-- Thanh trạng thái -->
+            <div id="status-bar" class="px-5 py-3 bg-emerald-50/80 border-b border-emerald-100 flex items-center justify-between text-xs sm:text-sm">
+                <div class="flex items-center gap-2 font-medium text-emerald-800">
+                    <span id="status-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
+                    <span id="status-text">Đang tải mô hình AI...</span>
+                </div>
+                <span class="text-xs font-semibold text-emerald-600 bg-emerald-100 px-2.5 py-0.5 rounded-full">v2.0</span>
+            </div>
+
+            <div class="p-5 sm:p-6 space-y-6">
+                
+                <!-- Khung hiển thị Camera / Ảnh đã chụp -->
+                <div class="relative w-full max-w-sm mx-auto rounded-2xl overflow-hidden bg-slate-100 border-2 border-dashed border-emerald-200 shadow-inner media-frame flex items-center justify-center">
+                    
+                    <!-- Trạng thái chờ ban đầu -->
+                    <div id="placeholder-ui" class="text-center p-6 text-slate-400">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="w-16 h-16 mx-auto mb-3 text-emerald-200" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+                        </svg>
+                        <p class="text-sm font-medium text-slate-500">Bật Camera hoặc tải ảnh lên để bắt đầu phân loại</p>
+                    </div>
+
+                    <!-- Khung xem trước Camera trực tiếp -->
+                    <video id="webcam" autoplay playsinline muted class="hidden w-full h-full object-cover"></video>
+
+                    <!-- Khung hiển thị ảnh tĩnh (sau khi chụp hoặc tải lên) -->
+                    <canvas id="canvas" class="hidden w-full h-full object-cover"></canvas>
+
+                    <!-- Lớp phủ Loading khi đang phân tích -->
+                    <div id="analyzing-overlay" class="hidden absolute inset-0 bg-emerald-950/60 backdrop-blur-sm flex flex-col items-center justify-center text-white">
+                        <div class="w-10 h-10 border-4 border-white/30 border-t-white rounded-full animate-spin mb-3"></div>
+                        <p class="text-sm font-semibold">AI đang phân tích ảnh...</p>
+                    </div>
+                </div>
+
+                <!-- Nhóm nút điều khiển (2 chế độ) -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <!-- Nút Bật Camera -->
+                    <button id="btn-start-cam" onclick="startCamera()" disabled
+                        class="flex items-center justify-center gap-2 w-full py-3.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-semibold shadow-md shadow-emerald-200 transition disabled:opacity-50 disabled:cursor-not-allowed">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                        </svg>
+                        <span>Bật Camera</span>
+                    </button>
+
+                    <!-- Nút Chụp ảnh & Phân loại (ẩn cho đến khi mở camera) -->
+                    <button id="btn-capture" onclick="captureAndPredict()"
+                        class="hidden flex items-center justify-center gap-2 w-full py-3.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 active:scale-[0.98] text-white font-semibold shadow-md shadow-teal-200 transition">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+                        </svg>
+                        <span>Chụp ảnh & Phân loại</span>
+                    </button>
+
+                    <!-- Nút Chụp lại (hiện sau khi chụp xong) -->
+                    <button id="btn-retake" onclick="retakePhoto()"
+                        class="hidden flex items-center justify-center gap-2 w-full py-3.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 active:scale-[0.98] text-white font-semibold shadow-md shadow-amber-200 transition">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                        </svg>
+                        <span>Chụp lại</span>
+                    </button>
+
+                    <!-- Nút Tải ảnh lên -->
+                    <label id="label-upload" for="file-upload"
+                        class="flex items-center justify-center gap-2 w-full py-3.5 px-4 rounded-xl bg-white hover:bg-emerald-50 active:scale-[0.98] text-emerald-700 font-semibold border-2 border-emerald-200 cursor-pointer transition">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                        </svg>
+                        <span>Tải ảnh lên</span>
+                    </label>
+                    <input id="file-upload" type="file" accept="image/*" class="hidden" onchange="handleImageUpload(event)">
+                </div>
+
+                <!-- Hộp thông báo lỗi / cảnh báo nhẹ (thay thế alert) -->
+                <div id="alert-box" class="hidden rounded-xl bg-red-50 border border-red-200 p-4 text-sm text-red-700 flex items-start gap-2.5">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 shrink-0 mt-0.5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                    <span id="alert-text"></span>
+                </div>
+
+                <!-- Khu vực hiển thị kết quả phân loại -->
+                <section id="result-section" class="hidden space-y-5 pt-2 border-t border-emerald-100">
+                    
+                    <!-- Kết quả chính -->
+                    <div id="main-result-card" class="rounded-2xl p-5 bg-emerald-50 border border-emerald-200 text-center">
+                        <p class="text-xs uppercase tracking-wider font-semibold text-emerald-700 mb-1">Kết quả nhận diện</p>
+                        <h2 id="best-class-name" class="text-2xl sm:text-3xl font-extrabold text-emerald-900">---</h2>
+                        <div class="inline-flex items-center gap-1.5 mt-2 px-3 py-1 rounded-full bg-white/80 text-sm font-bold text-emerald-800 shadow-sm">
+                            <span>Độ tin cậy:</span>
+                            <span id="best-class-prob">0%</span>
+                        </div>
+                    </div>
+
+                    <!-- Hộp hướng dẫn xử lý / gợi ý phân loại -->
+                    <div id="guide-box" class="rounded-2xl p-4 sm:p-5 bg-teal-50/70 border border-teal-200 flex gap-3.5 items-start">
+                        <div id="guide-icon" class="w-10 h-10 rounded-xl bg-teal-100 text-teal-700 flex items-center justify-center shrink-0 text-xl">
+                            💡
+                        </div>
+                        <div>
+                            <h3 class="text-sm font-bold text-teal-900 mb-1">Hướng dẫn xử lý / Gợi ý phân loại</h3>
+                            <p id="guide-text" class="text-sm text-teal-800 leading-relaxed"></p>
+                        </div>
+                    </div>
+
+                    <!-- Chi tiết phần trăm từng lớp -->
+                    <div class="space-y-3">
+                        <h3 class="text-sm font-bold text-slate-700">Chi tiết xác suất dự đoán</h3>
+                        <div id="details-container" class="space-y-3">
+                            <!-- Các thanh progress bar sẽ được tạo động bằng JS -->
+                        </div>
+                    </div>
+                </section>
+
+            </div>
+        </main>
+
+        <!-- Footer -->
+        <footer class="text-center mt-6 text-xs text-emerald-700/70">
+            Sử dụng mô hình Google Teachable Machine • Chạy trực tiếp trên trình duyệt
+        </footer>
+    </div>
+
+    <script>
+        // URL mô hình Teachable Machine của cậu
+        const MODEL_URL = "https://teachablemachine.withgoogle.com/models/G8flRJpEC/";
+        const CONFIDENCE_THRESHOLD = 0.6; // Ngưỡng tin cậy 60%
+
+        let model = null;
+        let maxPredictions = 0;
+        let currentStream = null;
+
+        // Lấy các phần tử DOM
+        const video = document.getElementById("webcam");
+        const canvas = document.getElementById("canvas");
+        const ctx = canvas.getContext("2d");
+        const placeholderUI = document.getElementById("placeholder-ui");
+        const analyzingOverlay = document.getElementById("analyzing-overlay");
+        
+        const btnStartCam = document.getElementById("btn-start-cam");
+        const btnCapture = document.getElementById("btn-capture");
+        const btnRetake = document.getElementById("btn-retake");
+        const statusDot = document.getElementById("status-dot");
+        const statusText = document.getElementById("status-text");
+        const alertBox = document.getElementById("alert-box");
+        const alertText = document.getElementById("alert-text");
+
+        const resultSection = document.getElementById("result-section");
+        const mainResultCard = document.getElementById("main-result-card");
+        const bestClassNameEl = document.getElementById("best-class-name");
+        const bestClassProbEl = document.getElementById("best-class-prob");
+        const guideBox = document.getElementById("guide-box");
+        const guideIcon = document.getElementById("guide-icon");
+        const guideText = document.getElementById("guide-text");
+        const detailsContainer = document.getElementById("details-container");
+
+        // Hàm hiển thị thông báo lỗi (thay thế alert())
+        function showError(msg) {
+            alertText.textContent = msg;
+            alertBox.classList.remove("hidden");
+        }
+
+        function hideError() {
+            alertBox.classList.add("hidden");
+        }
+
+        // Cập nhật trạng thái hệ thống trên thanh status bar
+        function setStatus(text, type = "loading") {
+            statusText.textContent = text;
+            statusDot.className = "w-2.5 h-2.5 rounded-full ";
+            if (type === "ready") {
+                statusDot.classList.add("bg-emerald-500");
+            } else if (type === "error") {
+                statusDot.classList.add("bg-red-500");
+            } else {
+                statusDot.classList.add("bg-amber-400", "animate-pulse");
+            }
+        }
+
+        // Tải mô hình AI ngay khi mở trang
+        async function loadModel() {
+            try {
+                setStatus("Đang tải mô hình AI...", "loading");
+                const modelURL = MODEL_URL + "model.json";
+                const metadataURL = MODEL_URL + "metadata.json";
+                model = await tmImage.load(modelURL, metadataURL);
+                maxPredictions = model.getTotalClasses();
+
+                btnStartCam.disabled = false;
+                setStatus("AI đã sẵn sàng! Chọn Camera hoặc Tải ảnh", "ready");
+            } catch (err) {
+                console.error("Lỗi tải model:", err);
+                setStatus("Không thể tải mô hình AI", "error");
+                showError("Không thể kết nối đến mô hình Teachable Machine. Vui lòng kiểm tra kết nối mạng và tải lại trang.");
+            }
+        }
+
+        // Dừng camera hiện tại nếu đang chạy
+        function stopCameraStream() {
+            if (currentStream) {
+                currentStream.getTracks().forEach(track => track.stop());
+                currentStream = null;
+            }
+        }
+
+        // 1. Bật Camera (ưu tiên camera sau trên điện thoại)
+        async function startCamera() {
+            hideError();
+            if (!model) {
+                showError("Mô hình AI chưa tải xong, vui lòng đợi một chút.");
+                return;
+            }
+
+            try {
+                stopCameraStream();
+                setStatus("Đang mở camera...", "loading");
+
+                currentStream = await navigator.mediaDevices.getUserMedia({
+                    video: {
+                        facingMode: "environment", // Ưu tiên camera sau trên điện thoại
+                        width: { ideal: 640 },
+                        height: { ideal: 640 }
+                    },
+                    audio: false
+                });
+
+                video.srcObject = currentStream;
+                video.classList.remove("hidden");
+                canvas.classList.add("hidden");
+                placeholderUI.classList.add("hidden");
+
+                // Cập nhật nút điều khiển
+                btnStartCam.classList.add("hidden");
+                btnRetake.classList.add("hidden");
+                btnCapture.classList.remove("hidden");
+
+                setStatus("Canh rác vào giữa khung rồi bấm Chụp", "ready");
+            } catch (err) {
+                console.error("Lỗi mở camera:", err);
+                setStatus("Không mở được camera", "error");
+                showError("Không thể truy cập camera (" + err.message + "). Cậu hãy cấp quyền camera hoặc dùng nút 'Tải ảnh lên' nhé.");
+            }
+        }
+
+        // Vẽ ảnh/video lên canvas theo tỷ lệ cắt vuông ở giữa (center crop) để AI nhìn chuẩn nhất
+        function drawCenteredToCanvas(source, srcWidth, srcHeight) {
+            const size = 400; // Độ phân giải chuẩn gọn nhẹ
+            canvas.width = size;
+            canvas.height = size;
+
+            const minSide = Math.min(srcWidth, srcHeight);
+            const sx = (srcWidth - minSide) / 2;
+            const sy = (srcHeight - minSide) / 2;
+
+            ctx.clearRect(0, 0, size, size);
+            ctx.drawImage(source, sx, sy, minSide, minSide, 0, 0, size, size);
+        }
+
+        // 2. Chụp khung hình hiện tại từ Camera và phân loại
+        async function captureAndPredict() {
+            if (!model || !video.srcObject) return;
+            hideError();
+
+            // Chụp khung hình tĩnh lên canvas
+            drawCenteredToCanvas(video, video.videoWidth || 400, video.videoHeight || 400);
+
+            // Ẩn video, hiện canvas chứa ảnh vừa chụp
+            video.classList.add("hidden");
+            canvas.classList.remove("hidden");
+            stopCameraStream();
+
+            // Đổi nút sang "Chụp lại"
+            btnCapture.classList.add("hidden");
+            btnRetake.classList.remove("hidden");
+
+            await predictCanvas();
+        }
+
+        // 3. Chụp lại (mở lại camera)
+        function retakePhoto() {
+            resultSection.classList.add("hidden");
+            startCamera();
+        }
+
+        // 4. Tải ảnh từ thiết bị lên và tự động phân loại
+        function handleImageUpload(event) {
+            hideError();
+            const file = event.target.files[0];
+            if (!file) return;
+
+            if (!model) {
+                showError("Mô hình AI chưa tải xong, vui lòng đợi một chút.");
+                return;
+            }
+
+            // Tắt camera nếu đang mở
+            stopCameraStream();
+            video.classList.add("hidden");
+            btnCapture.classList.add("hidden");
+            btnRetake.classList.add("hidden");
+            btnStartCam.classList.remove("hidden");
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const img = new Image();
+                img.onload = async function() {
+                    placeholderUI.classList.add("hidden");
+                    canvas.classList.remove("hidden");
+                    drawCenteredToCanvas(img, img.width, img.height);
+                    await predictCanvas();
+                };
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+
+            // Reset input để có thể chọn lại cùng 1 ảnh nếu muốn
+            event.target.value = "";
+        }
+
+        // Hàm đưa ảnh tĩnh trên canvas vào mô hình AI dự đoán
+        async function predictCanvas() {
+            try {
+                setStatus("Đang phân tích ảnh...", "loading");
+                analyzingOverlay.classList.remove("hidden");
+
+                // Đợi nhẹ để UI cập nhật hiệu ứng loading
+                await new Promise(resolve => setTimeout(resolve, 150));
+
+                const predictions = await model.predict(canvas);
+                // Sắp xếp kết quả từ xác suất cao nhất đến thấp nhất
+                predictions.sort((a, b) => b.probability - a.probability);
+
+                renderResults(predictions);
+                setStatus("Đã hoàn tất phân loại!", "ready");
+            } catch (err) {
+                console.error("Lỗi phân loại:", err);
+                setStatus("Có lỗi khi phân tích ảnh", "error");
+                showError("Không thể phân tích ảnh này: " + err.message);
+            } finally {
+                analyzingOverlay.classList.add("hidden");
+            }
+        }
+
+        // Lấy gợi ý hướng dẫn xử lý rác linh hoạt theo tên lớp
+        function getWasteGuide(className, isUncertain) {
+            if (isUncertain) {
+                return {
+                    icon: "🔍",
+                    text: "AI chưa đủ tự tin để kết luận. Hãy thử đưa rác lại gần hơn, chụp ở nơi đủ sáng và giữ nền phía sau đơn giản hơn nhé!"
+                };
+            }
+
+            const lower = className.toLowerCase();
+
+            if (lower.includes("hữu cơ") || lower.includes("huu co") || lower.includes("organic") || lower.includes("thực phẩm")) {
+                return {
+                    icon: "🍃",
+                    text: "Bỏ vào thùng rác Hữu cơ (thường màu xanh lá). Có thể tận dụng để ủ phân compost bón cho cây trồng."
+                };
+            }
+            if (lower.includes("tái chế") || lower.includes("tai che") || lower.includes("recycle") || lower.includes("nhựa") || lower.includes("giấy") || lower.includes("lon") || lower.includes("kim loại")) {
+                return {
+                    icon: "♻️",
+                    text: "Bỏ vào thùng rác Tái chế. Nên rửa sạch, làm khô và ép gọn chai/hộp trước khi bỏ để tiết kiệm không gian và dễ tái chế."
+                };
+            }
+            if (lower.includes("điện tử") || lower.includes("dien tu") || lower.includes("pin") || lower.includes("nguy hại")) {
+                return {
+                    icon: "🔋",
+                    text: "Đây là rác nguy hại/điện tử. Tuyệt đối không bỏ chung rác sinh hoạt! Hãy gom riêng và mang đến điểm thu gom pin/rác điện tử gần nhất."
+                };
+            }
+            if (lower.includes("vô cơ") || lower.includes("vo co") || lower.includes("không tái chế") || lower.includes("còn lại")) {
+                return {
+                    icon: "🗑️",
+                    text: "Bỏ vào thùng rác Vô cơ / Rác thải còn lại. Buộc kín túi trước khi bỏ để giữ vệ sinh môi trường."
+                };
+            }
+            if (lower.includes("ngoài") || lower.includes("không") || lower.includes("khác") || lower.includes("background") || lower.includes("none")) {
+                return {
+                    icon: "❓",
+                    text: "Vật thể nằm ngoài phạm vi nhận diện của mô hình. Vui lòng chụp rõ đúng loại rác cần phân loại."
+                };
+            }
+
+            // Hướng dẫn mặc định cho các nhãn khác
+            return {
+                icon: "✅",
+                text: `Đã nhận diện nhóm "${className}". Hãy bỏ vào đúng ngăn phân loại tương ứng tại khu vực của bạn nhé.`
+            };
+        }
+
+        // Hiển thị kết quả lên giao diện
+        function renderResults(predictions) {
+            const top = predictions[0];
+            const probPercent = (top.probability * 100).toFixed(1);
+            const isUncertain = top.probability < CONFIDENCE_THRESHOLD;
+
+            // 1. Cập nhật thẻ kết quả chính
+            if (isUncertain) {
+                mainResultCard.className = "rounded-2xl p-5 bg-amber-50 border border-amber-200 text-center";
+                bestClassNameEl.className = "text-xl sm:text-2xl font-extrabold text-amber-800";
+                bestClassNameEl.textContent = "Chưa rõ ràng / Ngoài phạm vi";
+                bestClassProbEl.textContent = `${probPercent}% (Thấp hơn 60%)`;
+            } else {
+                mainResultCard.className = "rounded-2xl p-5 bg-emerald-50 border border-emerald-200 text-center";
+                bestClassNameEl.className = "text-2xl sm:text-3xl font-extrabold text-emerald-900";
+                bestClassNameEl.textContent = top.className;
+                bestClassProbEl.textContent = `${probPercent}%`;
+            }
+
+            // 2. Cập nhật hộp hướng dẫn xử lý
+            const guide = getWasteGuide(top.className, isUncertain);
+            guideIcon.textContent = guide.icon;
+            guideText.textContent = guide.text;
+
+            // 3. Tạo thanh tiến trình chi tiết cho từng loại rác
+            detailsContainer.innerHTML = "";
+            predictions.forEach((p, index) => {
+                const percent = (p.probability * 100).toFixed(1);
+                const isTop = index === 0 && !isUncertain;
+                const barColor = isTop ? "bg-emerald-500" : "bg-slate-300";
+                const textColor = isTop ? "text-emerald-900 font-bold" : "text-slate-600 font-medium";
+
+                const row = document.createElement("div");
+                row.className = "space-y-1";
+                row.innerHTML = `
+                    <div class="flex justify-between text-xs sm:text-sm ${textColor}">
+                        <span>${p.className}</span>
+                        <span>${percent}%</span>
+                    </div>
+                    <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                        <div class="progress-bar h-full ${barColor} rounded-full" style="width: 0%"></div>
+                    </div>
+                `;
+                detailsContainer.appendChild(row);
+
+                // Kích hoạt hiệu ứng trượt của thanh tiến trình
+                requestAnimationFrame(() => {
+                    const bar = row.querySelector(".progress-bar");
+                    if (bar) bar.style.width = `${percent}%`;
+                });
+            });
+
+            resultSection.classList.remove("hidden");
+        }
+
+        // Khởi chạy tải mô hình khi trang load xong
+        window.addEventListener("load", loadModel);
+    </script>
+</body>
+</html>
